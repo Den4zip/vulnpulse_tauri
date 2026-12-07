@@ -4,7 +4,7 @@ mod contracts;
 mod domain;
 mod infrastructure;
 
-use tauri::{webview::NewWindowResponse, Url, WebviewWindowBuilder};
+use tauri::{webview::NewWindowResponse, Manager, Url, WebviewWindowBuilder};
 
 fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     let bundled = matches!(
@@ -17,13 +17,41 @@ fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(commands::DemoState::default())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::list_demo_catalog,
             commands::query_catalog,
             commands::get_catalog_detail,
+            commands::start_local_import,
+            commands::get_local_import,
+            commands::apply_local_import,
+            commands::cancel_local_import,
+            commands::get_network_enabled,
+            commands::set_network_enabled,
+            commands::get_update_schedules,
+            commands::set_update_schedule,
+            commands::get_cisa_summary,
+            commands::get_cisa_job,
+            commands::start_cisa_refresh,
+            commands::cancel_cisa_job,
+            commands::get_nvd_summary,
+            commands::get_nvd_key_status,
+            commands::set_nvd_key,
+            commands::clear_nvd_key,
+            commands::get_nvd_job,
+            commands::start_nvd_refresh,
+            commands::cancel_nvd_job,
+            commands::get_nvd_history,
+            commands::get_nvd_history_job,
+            commands::start_nvd_history,
+            commands::cancel_nvd_history_job,
         ])
         .setup(|app| {
+            let catalog_path = app.path().app_local_data_dir()?.join("catalog.sqlite3");
+            let state = commands::CatalogState::new(catalog_path)
+                .map_err(|_| std::io::Error::other("failed to configure catalog HTTP client"))?;
+            app.manage(state);
+            tauri::async_runtime::spawn(application::scheduler::run(app.handle().clone()));
             let config = app
                 .config()
                 .app

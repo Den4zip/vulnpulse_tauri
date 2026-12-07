@@ -10,24 +10,56 @@ export type Severity = "unknown" | "none" | "low" | "medium" | "high" | "critica
 
 export type SourceKind = "nvd" | "osv" | "cisa_kev" | "fstec";
 
+export type CatalogScope = "demo" | "imported";
+
 export type CatalogSort = "id" | "title" | "severity" | "updated";
 
 export type SortDirection = "asc" | "desc";
 
-export type CatalogQueryRequest = { search: string, severity: Severity | null, source: SourceKind | null, kev: boolean | null, sortBy: CatalogSort, direction: SortDirection, page: number, pageSize: number, };
+export type CatalogQueryRequest = { scope?: CatalogScope | null, search: string, severity: Severity | null, source: SourceKind | null, kev: boolean | null, sortBy: CatalogSort, direction: SortDirection, page: number, pageSize: number, };
 
 export type CatalogEntryDto = { id: string, title: string, severity: Severity, cvss: number | null, kev: boolean, updatedAt: string | null, sources: Array<SourceKind>, };
 
 export type CatalogSummaryDto = { total: number, critical: number, high: number, kev: number, };
 
-export type CatalogPageDto = { entries: Array<CatalogEntryDto>, summary: CatalogSummaryDto, filteredTotal: number, page: number, pageSize: number, };
+export type CatalogPageDto = { entries: Array<CatalogEntryDto>, summary: CatalogSummaryDto, filteredTotal: number, page: number, pageSize: number, lastOsvImportAt: string | null, lastFstecImportAt: string | null, };
 
-export type CatalogDetailRequest = { id: string, };
+export type CatalogDetailRequest = { id: string, scope?: CatalogScope | null, };
 
-export type SourceRecordDto = { kind: SourceKind, reference: string, retrievedAt: string, cvss: number | null, };
+export type SourceRecordDto = { kind: SourceKind, reference: string, retrievedAt: string, cvss: number | null, cvssVersion: string | null, cvssVector: string | null, };
 
-export type CatalogDetailDto = { entry: CatalogEntryDto, description: string, publishedAt: string | null, records: Array<SourceRecordDto>, };
+export type SourceConflictDto = { field: string, primaryKind: SourceKind, primaryValue: string | null, incomingKind: SourceKind, incomingReference: string, incomingValue: string | null, observedAt: string, };
 
-export type CommandErrorCode = "invalid_request" | "busy" | "unavailable" | "not_found";
+export type CatalogDetailDto = { entry: CatalogEntryDto, description: string, publishedAt: string | null, withdrawnAt: string | null, aliases: Array<string>, records: Array<SourceRecordDto>, conflicts: Array<SourceConflictDto>, };
+
+export type CommandErrorCode = "invalid_request" | "busy" | "unavailable" | "not_found" | "file_unreadable" | "invalid_osv" | "osv_limit" | "duplicate_osv_id" | "invalid_fstec" | "fstec_limit" | "duplicate_fstec_id" | "import_cancelled" | "import_changed" | "network_disabled" | "feed_unavailable" | "feed_timeout" | "feed_rate_limited" | "feed_limit" | "invalid_cisa_feed" | "stale_cisa_feed" | "invalid_nvd_feed" | "invalid_nvd_key" | "nvd_credential_unavailable";
 
 export type CommandError = { code: CommandErrorCode, };
+
+export type ImportPhase = "choosing" | "reading" | "preview" | "applying" | "cancelling" | "committing" | "completed" | "cancelled" | "failed";
+
+export type LocalImportSource = "osv" | "fstec";
+
+export type ImportSummary = { newRecords: number, updates: number, unchanged: number, conflicts: number, conflictIds: Array<string>, warnings: number, };
+
+export type ImportStatus = { jobId: number, source: LocalImportSource, phase: ImportPhase, processed: number, total: number | null, summary: ImportSummary | null, importedAt: string | null, error: CommandErrorCode | null, };
+
+export type ApplyImportRequest = { jobId: number, skipConflicts: boolean, };
+
+export type FeedPhase = "downloading" | "validating" | "applying" | "committing" | "completed" | "cancelled" | "failed";
+
+export type FeedJobDto = { jobId: number, phase: FeedPhase, processed: number, total: number | null, error: CommandErrorCode | null, };
+
+export type CisaSummaryDto = { version: string, releasedAt: string, checkedAt: string, count: number, };
+
+export type NvdSummaryDto = { coveredFrom: string, coveredUntil: string, checkedAt: string, received: number, applied: number, };
+
+export type NvdHistoryDto = { startedFrom: string, nextFrom: string, targetUntil: string, completedWindows: number, totalWindows: number, received: number, applied: number, updatedAt: string, completedAt: string | null, };
+
+export type UpdateScheduleDto = { enabled: boolean, intervalHours: number, nextRunAt: string | null, };
+
+export type UpdateSchedulesDto = { cisa: UpdateScheduleDto, nvd: UpdateScheduleDto, };
+
+export type FeedSource = "cisa" | "nvd";
+
+export type SetUpdateScheduleRequest = { source: FeedSource, enabled: boolean, intervalHours: number, };

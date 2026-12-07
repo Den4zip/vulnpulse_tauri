@@ -1,8 +1,17 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Чтение демонстрационного каталога из основного окна",
+  "description": "Чтение локального каталога и локальный импорт из основного окна",
   "local": true,
   "windows": ["main"],
-  "permissions": ["allow-list-demo-catalog", "allow-query-catalog", "allow-get-catalog-detail"]
+  "permissions": [
+    "allow-list-demo-catalog", "allow-query-catalog", "allow-get-catalog-detail",
+    "allow-start-local-import", "allow-get-local-import", "allow-apply-local-import", "allow-cancel-local-import",
+    "allow-get-network-enabled", "allow-set-network-enabled", "allow-get-cisa-summary",
+    "allow-get-update-schedules", "allow-set-update-schedule",
+    "allow-get-cisa-job", "allow-start-cisa-refresh", "allow-cancel-cisa-job",
+    "allow-get-nvd-summary", "allow-get-nvd-job", "allow-start-nvd-refresh", "allow-cancel-nvd-job",
+    "allow-get-nvd-history", "allow-get-nvd-history-job", "allow-start-nvd-history", "allow-cancel-nvd-history-job",
+    "allow-get-nvd-key-status", "allow-set-nvd-key", "allow-clear-nvd-key"
+  ]
 }

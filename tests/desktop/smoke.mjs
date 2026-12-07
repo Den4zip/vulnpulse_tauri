@@ -116,11 +116,11 @@ try {
   session = `/session/${sessionId}`;
   const execute = (script) => command('POST', `${session}/execute/sync`, { script, args: [] });
   const cdp = (cmd, params = {}) => command('POST', `${session}/ms/cdp/execute`, { cmd, params });
-  const ipc = (name, request) => command('POST', `${session}/execute/async`, {
-    script: `const [name, request, done] = arguments;
-      window.__TAURI_INTERNALS__.invoke(name, { request })
+  const ipc = (name, args = {}) => command('POST', `${session}/execute/async`, {
+    script: `const [name, args, done] = arguments;
+      window.__TAURI_INTERNALS__.invoke(name, args)
         .then((value) => done({ value }), (error) => done({ error }));`,
-    args: [name, request],
+    args: [name, args],
   });
   async function element(selector) {
     const result = await command('POST', `${session}/element`, { using: 'css selector', value: selector });
@@ -159,14 +159,14 @@ try {
       assert.equal((await entryIds())[0], 'DEMO-003');
       assert.equal(await textOf('.summary-value'), '24');
     });
-    assert.deepEqual(await ipc('list_demo_catalog', { limit: 0 }), { error: { code: 'invalid_request' } });
-    const { value } = await ipc('list_demo_catalog', { limit: 1 });
+    assert.deepEqual(await ipc('list_demo_catalog', { request: { limit: 0 } }), { error: { code: 'invalid_request' } });
+    const { value } = await ipc('list_demo_catalog', { request: { limit: 1 } });
     assert.deepEqual(value.entries.map(({ id }) => id), ['DEMO-001']);
 
     for (const patch of [{ pageSize: 0 }, { page: 0 }, { search: 'щ'.repeat(121) }]) {
-      assert.deepEqual(await ipc('query_catalog', { ...query, ...patch }), { error: { code: 'invalid_request' } });
+      assert.deepEqual(await ipc('query_catalog', { request: { ...query, ...patch } }), { error: { code: 'invalid_request' } });
     }
-    assert.deepEqual(await ipc('get_catalog_detail', { id: 'DEMO-999' }), { error: { code: 'not_found' } });
+    assert.deepEqual(await ipc('get_catalog_detail', { request: { id: 'DEMO-999' } }), { error: { code: 'not_found' } });
 
     await click('[aria-label="Следующая страница"]');
     await eventually(async () => {
@@ -275,17 +275,80 @@ try {
       assert.equal(await execute('return document.querySelector("dialog").offsetWidth'), 600);
     });
     await capture('catalog-drawer-600');
+    await click(`${detail} .dialog-close`);
     await cdp('Emulation.clearDeviceMetricsOverride');
+    await click('[aria-label="Источники"]');
+    await eventually(async () => {
+      assert.equal(await textOf(heading), 'Источники');
+      assert.deepEqual(
+        await execute('return [...document.querySelectorAll(".import-sources button")].map(({ disabled }) => disabled)'),
+        [false, false],
+      );
+    });
+    assert.match(await textOf('.import-sources'), /БДУ ФСТЭК/);
+    assert.deepEqual(await ipc('get_local_import'), { value: null });
+    assert.ok((await ipc('start_local_import', { source: 'unsupported' })).error);
+    const network = await ipc('get_network_enabled');
+    assert.equal(typeof network.value, 'boolean');
+    if (!network.value) {
+      assert.deepEqual(await ipc('start_cisa_refresh'), { error: { code: 'network_disabled' } });
+      assert.deepEqual(await ipc('start_nvd_refresh'), { error: { code: 'network_disabled' } });
+      assert.equal(await execute('return document.querySelector("[aria-labelledby=cisa-heading] button").disabled'), true);
+    }
+    await capture('sources-local-import');
+    await click('[aria-label="Настройки"]');
+    await eventually(async () => {
+      assert.equal(await textOf(heading), 'Настройки');
+      assert.match(await textOf('[aria-labelledby=network-heading]'), /Без сети/);
+      assert.equal(await execute('return document.querySelectorAll(".schedule-row").length'), 2);
+      assert.match(await textOf('[aria-labelledby=nvd-key-heading] [role=status]'), /Ключ (сохранён|отсутствует)/);
+    });
+    await capture('network-settings');
+    const schedules = await ipc('get_update_schedules');
+    assert.equal(typeof schedules.value.cisa.enabled, 'boolean');
+    assert.equal(typeof schedules.value.nvd.intervalHours, 'number');
+    assert.deepEqual(
+      await ipc('set_update_schedule', { request: { source: 'cisa', enabled: true, intervalHours: 0 } }),
+      { error: { code: 'invalid_request' } },
+    );
+    assert.equal(typeof (await ipc('get_nvd_key_status')).value, 'boolean');
+    const keyField = '#nvd-api-key';
+    assert.equal(await execute(`return document.querySelector('${keyField}').type`), 'password');
+    await execute(`document.querySelector('${keyField}').value = 'invalid key';`);
+    await click('.nvd-key-form [type=submit]');
+    await eventually(async () => {
+      assert.match(await textOf('[aria-labelledby=nvd-key-heading] [role=alert]'), /Проверьте формат ключа/);
+      assert.equal(await execute(`return document.querySelector('${keyField}').value`), '');
+    });
   } else {
     await eventually(async () => {
       assert.match(await execute('return document.querySelector("[role=alert]")?.textContent ?? ""'), /Повторите попытку/);
     });
-    for (const [name, request] of [
-      ['list_demo_catalog', { limit: 1 }],
-      ['query_catalog', query],
-      ['get_catalog_detail', { id: 'DEMO-003' }],
+    for (const [name, args] of [
+      ['list_demo_catalog', { request: { limit: 1 } }],
+      ['query_catalog', { request: query }],
+      ['get_catalog_detail', { request: { id: 'DEMO-003' } }],
+      ['get_local_import', {}],
+      ['start_local_import', { source: 'fstec' }],
+      ['apply_local_import', { request: { jobId: 1, skipConflicts: false } }],
+      ['cancel_local_import', { jobId: 1 }],
+      ['get_network_enabled', {}],
+      ['set_network_enabled', { enabled: true }],
+      ['get_update_schedules', {}],
+      ['set_update_schedule', { request: { source: 'cisa', enabled: true, intervalHours: 24 } }],
+      ['get_cisa_summary', {}],
+      ['get_cisa_job', {}],
+      ['start_cisa_refresh', {}],
+      ['get_nvd_summary', {}],
+      ['get_nvd_key_status', {}],
+      ['set_nvd_key', { apiKey: 'fixture' }],
+      ['clear_nvd_key', {}],
+      ['get_nvd_job', {}],
+      ['start_nvd_refresh', {}],
+      ['cancel_nvd_job', { jobId: 1 }],
+      ['cancel_cisa_job', { jobId: 1 }],
     ]) {
-      const { error } = await ipc(name, request);
+      const { error } = await ipc(name, args);
       assert.match(error, /not allowed|not permitted|denied/i);
       assert.ok(error.includes(name));
     }

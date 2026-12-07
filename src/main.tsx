@@ -3,21 +3,30 @@ import {
   ArrowRight, Database, FileSearch, House, Info, Layers3, LayoutDashboard, Network,
   Plug, Settings, ShieldCheck,
 } from 'lucide-react';
-import { StrictMode, useLayoutEffect, useRef, useState } from 'react';
+import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CatalogView } from './catalog-view';
+import { useCatalogControls } from './catalog-state';
+import type { CatalogScope } from './generated/contracts';
+import { SourcesView } from './sources-view';
+import { commandErrorMessage } from './lib/api/errors';
+import { getNetworkEnabled, setNetworkEnabled } from './lib/api/network';
+import { NvdKeySettings } from './nvd-key-settings';
 import { Badge, Button, Dialog } from './ui';
+import { UpdateScheduleSettings } from './update-settings';
 import uiNotices from '../docs/ui-notices.txt?raw';
 import './style.css';
 
-type Screen = 'home' | 'catalog';
+type Screen = 'home' | 'catalog' | 'sources' | 'settings';
+
+const screenLabels: Record<Screen, string> = {
+  home: 'Начало работы', catalog: 'Каталог', sources: 'Источники', settings: 'Настройки',
+};
 
 const upcoming = [
   { label: 'Обзор', icon: LayoutDashboard },
   { label: 'Активы и ПО', icon: Layers3 },
   { label: 'Архитектура', icon: Network },
-  { label: 'Источники', icon: Plug },
-  { label: 'Настройки', icon: Settings },
 ];
 
 function WelcomeHub({ openCatalog }: { openCatalog: () => void }) {
@@ -44,10 +53,34 @@ function WelcomeHub({ openCatalog }: { openCatalog: () => void }) {
 
 function App() {
   const [screen, setScreen] = useState<Screen>('home');
+  const [scope, setScope] = useState<CatalogScope>('demo');
   const [about, setAbout] = useState(false);
+  const [networkEnabled, setEnabled] = useState<boolean>();
+  const [networkError, setNetworkError] = useState('');
+  const [savingNetwork, setSavingNetwork] = useState(false);
   const main = useRef<HTMLElement>(null);
   const aboutTrigger = useRef<HTMLButtonElement>(null);
   const previousScreen = useRef(screen);
+
+  useEffect(() => {
+    let mounted = true;
+    void getNetworkEnabled()
+      .then((enabled) => { if (mounted) setEnabled(enabled); })
+      .catch((error: unknown) => { if (mounted) setNetworkError(commandErrorMessage(error)); });
+    return () => { mounted = false; };
+  }, []);
+
+  async function changeNetwork(enabled: boolean) {
+    setSavingNetwork(true);
+    setNetworkError('');
+    try {
+      setEnabled(await setNetworkEnabled(enabled));
+    } catch (error: unknown) {
+      setNetworkError(commandErrorMessage(error));
+    } finally {
+      setSavingNetwork(false);
+    }
+  }
 
   useLayoutEffect(() => {
     if (previousScreen.current === screen) return;
@@ -58,6 +91,18 @@ function App() {
   function closeAbout() {
     setAbout(false);
     requestAnimationFrame(() => aboutTrigger.current?.focus());
+  }
+
+  function changeScope(next: CatalogScope) {
+    if (next === scope) return;
+    useCatalogControls.getState().resetFilters();
+    useCatalogControls.getState().selectEntry(null);
+    setScope(next);
+  }
+
+  function openCatalog(next: CatalogScope) {
+    changeScope(next);
+    setScreen('catalog');
   }
 
   return (
@@ -77,6 +122,10 @@ function App() {
             aria-current={screen === 'catalog' ? 'page' : undefined} onClick={() => setScreen('catalog')}>
             <FileSearch aria-hidden="true" /><span>Каталог</span>
           </Button>
+          <Button variant="ghost" className="nav-item" aria-label="Источники" title="Источники"
+            aria-current={screen === 'sources' ? 'page' : undefined} onClick={() => setScreen('sources')}>
+            <Plug aria-hidden="true" /><span>Источники</span>
+          </Button>
           <div className="nav-upcoming">
             {upcoming.map(({ label, icon: Icon }) => (
               <Button key={label} variant="ghost" className="nav-item" disabled
@@ -84,6 +133,10 @@ function App() {
                 <Icon aria-hidden="true" /><span>{label}</span>
               </Button>
             ))}
+            <Button variant="ghost" className="nav-item" aria-label="Настройки" title="Настройки"
+              aria-current={screen === 'settings' ? 'page' : undefined} onClick={() => setScreen('settings')}>
+              <Settings aria-hidden="true" /><span>Настройки</span>
+            </Button>
           </div>
         </nav>
 
@@ -101,11 +154,34 @@ function App() {
 
       <div className="app-content">
         <div className="topbar">
-          <div className="breadcrumb" aria-hidden="true"><span>VulnPulse</span><span>/</span><strong>{screen === 'home' ? 'Начало работы' : 'Каталог'}</strong></div>
-          <span className="offline"><span aria-hidden="true" />Офлайн</span>
+          <div className="breadcrumb" aria-hidden="true"><span>VulnPulse</span><span>/</span><strong>{screenLabels[screen]}</strong></div>
+          <span className={networkEnabled ? 'offline network-enabled' : 'offline'}><span aria-hidden="true" />
+            {networkEnabled ? 'Сеть разрешена' : 'Без сети'}
+          </span>
         </div>
         <main ref={main}>
-          {screen === 'home' ? <WelcomeHub openCatalog={() => setScreen('catalog')} /> : <CatalogView />}
+          {screen === 'home' && <WelcomeHub openCatalog={() => openCatalog('demo')} />}
+          {screen === 'catalog' && <CatalogView scope={scope} onScopeChange={changeScope} />}
+          {screen === 'sources' && <SourcesView openCatalog={() => openCatalog('imported')} networkEnabled={networkEnabled} />}
+          {screen === 'settings' && (
+            <div className="workspace settings-workspace">
+              <header className="workspace-heading"><h1 tabIndex={-1}>Настройки</h1></header>
+              <section className="panel import-panel" aria-labelledby="network-heading">
+                <h2 id="network-heading">Сеть приложения</h2>
+                <p className="source-note">Режим «Без сети» блокирует загрузку источников. Локальный каталог и импорт из файлов доступны в обоих режимах.</p>
+                {networkError && <p className="error-text" role="alert">{networkError}</p>}
+                {networkEnabled === undefined && !networkError && <p role="status">Чтение настройки…</p>}
+                <div className="import-actions">
+                  <Button variant="primary" disabled={savingNetwork || (networkEnabled === undefined && !networkError)}
+                    onClick={() => { void changeNetwork(!networkEnabled); }}>
+                    {networkEnabled ? 'Включить режим «Без сети»' : 'Разрешить сеть'}
+                  </Button>
+                </div>
+              </section>
+              <UpdateScheduleSettings networkEnabled={networkEnabled} />
+              <NvdKeySettings />
+            </div>
+          )}
         </main>
         {screen === 'catalog' && <footer className="workspace-footer">Даты записей показаны в UTC</footer>}
       </div>

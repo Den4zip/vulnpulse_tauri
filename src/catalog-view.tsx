@@ -5,7 +5,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCatalogControls } from './catalog-state';
 import type {
-  CatalogEntryDto, CatalogPageDto, CatalogQueryRequest, CatalogSort, CatalogSummaryDto,
+  CatalogEntryDto, CatalogPageDto, CatalogQueryRequest, CatalogScope, CatalogSort, CatalogSummaryDto,
   Severity, SourceKind,
 } from './generated/contracts';
 import { getCatalogDetail, queryCatalog } from './lib/api/catalog';
@@ -16,8 +16,15 @@ const sourceLabels: Record<SourceKind, string> = {
   nvd: 'NVD', osv: 'OSV', cisa_kev: 'CISA KEV', fstec: 'БДУ ФСТЭК',
 };
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeZone: 'UTC' });
+const dateTimeFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 const counts = new Intl.NumberFormat('ru-RU');
 const decimal = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const conflictFields: Record<string, string> = {
+  title: 'Название',
+  description: 'Описание',
+  published_at: 'Дата публикации',
+  withdrawn_at: 'Дата отзыва',
+};
 
 function displayDate(value: string | null) {
   return value ? dateFormat.format(new Date(value)) : '—';
@@ -144,8 +151,8 @@ function Pagination({ result, pending }: { result?: CatalogPageDto; pending: boo
   );
 }
 
-function DetailDrawer({ id, onDismiss }: { id: string; onDismiss: () => void }) {
-  const request = useMemo(() => ({ id }), [id]);
+function DetailDrawer({ id, scope, onDismiss }: { id: string; scope: CatalogScope; onDismiss: () => void }) {
+  const request = useMemo(() => ({ id, scope }), [id, scope]);
   const [revision, setRevision] = useState(0);
   const { current } = useCatalogRequest(getCatalogDetail, request, revision, 0);
   const detail = current?.data;
@@ -159,6 +166,7 @@ function DetailDrawer({ id, onDismiss }: { id: string; onDismiss: () => void }) 
           <div className="flex flex-wrap gap-2">
             <Badge tone={detail.entry.severity}>{severityLabels[detail.entry.severity]}</Badge>
             {detail.entry.kev && <Badge tone="accent">CISA KEV</Badge>}
+            {detail.withdrawnAt && <Badge tone="accent">Отозвана</Badge>}
           </div>
         )}
       </div>
@@ -173,13 +181,20 @@ function DetailDrawer({ id, onDismiss }: { id: string; onDismiss: () => void }) 
         <div className="drawer-content">
           <section aria-labelledby="detail-overview">
             <h3 id="detail-overview">Описание</h3>
-            <p>{detail.description}</p>
+            <p>{detail.description || 'Описание не указано.'}</p>
             <dl className="detail-facts">
               <div><dt>CVSS</dt><dd>{detail.entry.cvss === null ? '—' : decimal.format(detail.entry.cvss)}</dd></div>
               <div><dt>Опубликована</dt><dd>{displayDate(detail.publishedAt)}</dd></div>
               <div><dt>Изменена</dt><dd>{displayDate(detail.entry.updatedAt)}</dd></div>
+              {detail.withdrawnAt && <div><dt>Отозвана</dt><dd>{displayDate(detail.withdrawnAt)}</dd></div>}
             </dl>
           </section>
+          {detail.aliases.length > 0 && (
+            <section aria-labelledby="detail-aliases">
+              <h3 id="detail-aliases">Другие идентификаторы</h3>
+              <p>{detail.aliases.join(', ')}</p>
+            </section>
+          )}
           <section aria-labelledby="detail-sources">
             <h3 id="detail-sources">Записи источников</h3>
             {detail.records.length === 0 && <p>Источники отсутствуют.</p>}
@@ -189,23 +204,49 @@ function DetailDrawer({ id, onDismiss }: { id: string; onDismiss: () => void }) 
                   <strong>{sourceLabels[record.kind]}</strong>
                   <code>{record.reference}</code>
                   <span>Получена {displayDate(record.retrievedAt)}</span>
-                  {record.cvss !== null && <span>CVSS {decimal.format(record.cvss)}</span>}
+                  {record.cvss !== null && (
+                    <span>
+                      CVSS {decimal.format(record.cvss)}
+                      {record.cvssVersion && ` (${record.cvssVersion})`}
+                    </span>
+                  )}
+                  {record.cvssVector && <code className="cvss-vector">{record.cvssVector}</code>}
                 </li>
               ))}
             </ul>
           </section>
+          {detail.conflicts.length > 0 && (
+            <section aria-labelledby="detail-conflicts">
+              <h3 id="detail-conflicts">Конфликты источников</h3>
+              <p>В карточке показано значение основного источника. Расхождения сохранены:</p>
+              <ul className="conflict-list">
+                {detail.conflicts.map((conflict) => (
+                  <li key={`${conflict.field}:${conflict.incomingKind}:${conflict.incomingReference}`}>
+                    <strong>{conflictFields[conflict.field] ?? conflict.field}</strong>
+                    <span>
+                      {sourceLabels[conflict.primaryKind]}: {conflict.primaryValue ?? '—'} ·
+                      {' '}{sourceLabels[conflict.incomingKind]} <code>{conflict.incomingReference}</code>:
+                      {' '}{conflict.incomingValue ?? '—'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </div>
       )}
     </Dialog>
   );
 }
 
-export function CatalogView() {
-  const { query, selectedId, updateFilters, resetFilters, selectEntry } = useCatalogControls();
+export function CatalogView({ scope, onScopeChange }: { scope: CatalogScope; onScopeChange: (scope: CatalogScope) => void }) {
+  const { query: controls, selectedId, updateFilters, resetFilters, selectEntry } = useCatalogControls();
+  const query = useMemo(() => ({ ...controls, scope }), [controls, scope]);
   const [revision, setRevision] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [refresh, setRefresh] = useState<{ query: CatalogQueryRequest; revision: number }>();
-  const { current, previous, previousRequest } = useCatalogRequest(queryCatalog, query, revision, 150);
+  const { current, previous: lastPage, previousRequest } = useCatalogRequest(queryCatalog, query, revision, 150);
+  const previous = previousRequest?.scope === scope ? lastPage : undefined;
   const searchInput = useRef<HTMLInputElement>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const tableRegion = useRef<HTMLDivElement>(null);
@@ -268,11 +309,18 @@ export function CatalogView() {
       <header className="workspace-heading">
         <div>
           <h1 tabIndex={-1}>Каталог уязвимостей</h1>
-          <p>Учебные записи и их происхождение в локальной базе.</p>
+          <p>{scope === 'demo' ? 'Учебные записи и их происхождение в локальной базе.' : 'Записи из импортированных источников.'}</p>
         </div>
-        <Button ref={refreshButton} onClick={loadAgain} aria-disabled={!current}>
-          <RefreshCw aria-hidden="true" />Обновить
-        </Button>
+        <div className="catalog-heading-actions">
+          <Select aria-label="Набор записей" value={scope}
+            onChange={(event) => onScopeChange(event.target.value as CatalogScope)}>
+            <option value="demo">Учебный каталог</option>
+            <option value="imported">Импортированные</option>
+          </Select>
+          <Button ref={refreshButton} onClick={loadAgain} aria-disabled={!current}>
+            <RefreshCw aria-hidden="true" />Обновить
+          </Button>
+        </div>
       </header>
 
       <Summary value={(data ?? previous)?.summary} />
@@ -281,6 +329,12 @@ export function CatalogView() {
         <div className="catalog-tools">
           <div className="catalog-title">
             <h2 id="catalog-title">Записи каталога</h2>
+            {(data?.lastOsvImportAt || data?.lastFstecImportAt) && (
+              <div className="catalog-import-dates">
+                {data.lastOsvImportAt && <small>Импорт OSV без конфликтов · {dateTimeFormat.format(new Date(data.lastOsvImportAt))} UTC</small>}
+                {data.lastFstecImportAt && <small>Импорт БДУ ФСТЭК без конфликтов · {dateTimeFormat.format(new Date(data.lastFstecImportAt))} UTC</small>}
+              </div>
+            )}
           </div>
           <div className="search-field">
             <Search aria-hidden="true" />
@@ -344,7 +398,7 @@ export function CatalogView() {
         <Pagination result={data ?? previous} pending={!data} />
       </section>
       <Toast message={toast} />
-      {selectedId && <DetailDrawer id={selectedId} onDismiss={closeEntry} />}
+      {selectedId && <DetailDrawer id={selectedId} scope={scope} onDismiss={closeEntry} />}
     </div>
   );
 }
